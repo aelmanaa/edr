@@ -295,6 +295,10 @@ interface Vm {
         StorageAccess[] storageAccesses;
         /// Call depth traversed during the recording of state differences
         uint64 depth;
+        /// Nonce of the account before the access.
+        uint64 oldNonce;
+        /// Nonce of the account after the access.
+        uint64 newNonce;
     }
 
     /// The result of the `stopDebugTraceRecording` call

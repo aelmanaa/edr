@@ -1118,15 +1118,10 @@ impl<
             // Determine if account is "initialized," ie, it has a non-zero balance, a
             // non-zero nonce, a non-zero KECCAK_EMPTY codehash, or non-empty
             // code
-            let initialized;
-            let old_balance;
-            if let Ok(acc) = ecx.journaled_state.load_account(call.target_address) {
-                initialized = acc.info.exists();
-                old_balance = acc.info.balance;
-            } else {
-                initialized = false;
-                old_balance = U256::ZERO;
-            }
+            let (initialized, old_balance, nonce) = ecx
+                .journaled_state
+                .load_account(call.target_address)
+                .map_or_default(|acc| (acc.info.exists(), acc.info.balance, acc.info.nonce));
             let kind = match call.scheme {
                 CallScheme::Call => crate::Vm::AccountAccessKind::Call,
                 CallScheme::CallCode => crate::Vm::AccountAccessKind::CallCode,
@@ -1154,6 +1149,8 @@ impl<
                 initialized,
                 oldBalance: old_balance,
                 newBalance: U256::ZERO, // updated on call_end
+                oldNonce: nonce,
+                newNonce: nonce,
                 value: call.call_value(),
                 data: call.input.bytes(ecx),
                 reverted: false,
@@ -1704,6 +1701,7 @@ impl<
                     {
                         debug_assert!(access_is_call(call_access.kind));
                         call_access.newBalance = acc.info.balance;
+                        call_access.newNonce = acc.info.nonce;
                     }
                     // Merge the last depth's AccountAccesses into the AccountAccesses at the
                     // current depth, or push them back onto the pending
@@ -2016,6 +2014,8 @@ impl<
                 initialized: true,
                 oldBalance: U256::ZERO, // updated on create_end
                 newBalance: U256::ZERO, // updated on create_end
+                oldNonce: 0,
+                newNonce: 1,
                 value: input.value(),
                 data: input.init_code(),
                 reverted: false,
@@ -2134,6 +2134,7 @@ impl<
                             && let Ok(created_acc) = ecx.journaled_state.load_account(address)
                         {
                             create_access.newBalance = created_acc.info.balance;
+                            create_access.newNonce = created_acc.info.nonce;
                             create_access.deployedCode = created_acc
                                 .info
                                 .code
@@ -2423,10 +2424,16 @@ impl<
                 // get previous balance and initialized status of the target account
                 let target = try_or_return!(interpreter.stack.peek(0));
                 let target = Address::from_word(B256::from(target));
-                let (initialized, old_balance) = ecx
+                let (initialized, old_balance, nonce) = ecx
                     .journaled_state
                     .load_account(target)
-                    .map_or_default(|account| (account.info.exists(), account.info.balance));
+                    .map_or_default(|account| {
+                        (
+                            account.info.exists(),
+                            account.info.balance,
+                            account.info.nonce,
+                        )
+                    });
 
                 // load balance of this account
                 let value = ecx
@@ -2449,6 +2456,8 @@ impl<
                     initialized,
                     oldBalance: old_balance,
                     newBalance: old_balance + value,
+                    oldNonce: nonce,
+                    newNonce: nonce,
                     value,
                     data: Bytes::new(),
                     reverted: false,
@@ -2538,15 +2547,10 @@ impl<
                 };
                 let address =
                     Address::from_word(B256::from(try_or_return!(interpreter.stack.peek(0))));
-                let initialized;
-                let balance;
-                if let Ok(acc) = ecx.journaled_state.load_account(address) {
-                    initialized = acc.info.exists();
-                    balance = acc.info.balance;
-                } else {
-                    initialized = false;
-                    balance = U256::ZERO;
-                }
+                let (initialized, balance, nonce) = ecx
+                    .journaled_state
+                    .load_account(address)
+                    .map_or_default(|acc| (acc.info.exists(), acc.info.balance, acc.info.nonce));
                 let curr_depth = ecx
                     .journaled_state
                     .depth()
@@ -2567,6 +2571,8 @@ impl<
                     initialized,
                     oldBalance: balance,
                     newBalance: balance,
+                    oldNonce: nonce,
+                    newNonce: nonce,
                     value: U256::ZERO,
                     data: Bytes::new(),
                     reverted: false,
@@ -2844,6 +2850,8 @@ fn append_storage_access(
                     // The remaining fields are defaults
                     oldBalance: U256::ZERO,
                     newBalance: U256::ZERO,
+                    oldNonce: 0,
+                    newNonce: 0,
                     value: U256::ZERO,
                     data: Bytes::new(),
                     deployedCode: Bytes::new(),

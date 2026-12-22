@@ -321,6 +321,38 @@ contract RecordAccountAccessesTest is DSTest {
         );
     }
 
+    function testStateDiffNoncesAndStorage() public {
+        cheats.startStateDiffRecording();
+        Doer doer = new Doer();
+        // A low-level call avoids an extra EXTCODESIZE record.
+        (bool success,) = address(doer).call(abi.encodeCall(Doer.doStuff, ()));
+        Vm.AccountAccess[] memory accesses = cheats.stopAndReturnStateDiff();
+
+        assertTrue(success);
+        assertEq(accesses.length, 2);
+        assertEq(toUint(accesses[0].kind), toUint(Vm.AccountAccessKind.Create));
+        assertEq(accesses[0].account, address(doer));
+        assertEq(accesses[0].oldNonce, 0);
+        assertEq(accesses[0].newNonce, 1);
+        assertEq(toUint(accesses[1].kind), toUint(Vm.AccountAccessKind.Call));
+        assertEq(accesses[1].account, address(doer));
+        assertEq(accesses[1].oldNonce, 1);
+        assertEq(accesses[1].newNonce, 1);
+        assertEq(accesses[1].storageAccesses.length, 2);
+        assertIncrementEq(
+            accesses[1].storageAccesses[0],
+            accesses[1].storageAccesses[1],
+            Vm.StorageAccess({
+                account: address(doer),
+                slot: keccak256(abi.encode(bytes32("doer 2"), uint256(10))),
+                isWrite: true,
+                previousValue: bytes32(0),
+                newValue: bytes32(uint256(1)),
+                reverted: false
+            })
+        );
+    }
+
     /// @notice Test that basic account accesses are correctly recorded
     function testRecordAccountAccesses() public {
         cheats.startStateDiffRecording();
@@ -349,7 +381,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 0
+                depth: 0,
+                oldNonce: 0,
+                newNonce: 0
             })
         );
 
@@ -368,7 +402,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 1
+                depth: 1,
+                oldNonce: 0,
+                newNonce: 0
             })
         );
         assertEq(
@@ -386,7 +422,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "hello world",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 2
+                depth: 2,
+                oldNonce: 0,
+                newNonce: 0
             })
         );
         assertEq(
@@ -404,7 +442,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 3
+                depth: 3,
+                oldNonce: 0,
+                newNonce: 0
             })
         );
         assertEq(
@@ -422,7 +462,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodePacked(type(SelfCaller).creationCode, abi.encode("hello2 world2")),
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 3
+                depth: 3,
+                oldNonce: 0,
+                newNonce: 1
             })
         );
         assertEq(
@@ -440,7 +482,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 3
+                depth: 3,
+                oldNonce: 1,
+                newNonce: 1
             })
         );
     }
@@ -449,6 +493,7 @@ contract RecordAccountAccessesTest is DSTest {
     ///         reverts
     function testRevertingCall() public {
         uint256 initBalance = address(this).balance;
+        uint64 initialNonce = cheats.getNonce(address(this));
         cheats.startStateDiffRecording();
         try this.revertingCall{value: 1 ether}(address(1234), "") {} catch {}
         Vm.AccountAccess[] memory called = filterExtcodesizeForLegacyTests(cheats.stopAndReturnStateDiff());
@@ -468,7 +513,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(this.revertingCall, (address(1234), "")),
                 reverted: true,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 0
+                depth: 0,
+                oldNonce: initialNonce,
+                newNonce: cheats.getNonce(address(this))
             })
         );
         assertEq(
@@ -486,7 +533,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: true,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 1
+                depth: 1,
+                oldNonce: 0,
+                newNonce: 0
             })
         );
     }
@@ -528,7 +577,9 @@ contract RecordAccountAccessesTest is DSTest {
                     data: "",
                     reverted: false,
                     storageAccesses: new Vm.StorageAccess[](0),
-                    depth: startingIndex
+                    depth: startingIndex,
+                    oldNonce: 0,
+                    newNonce: 0
                 })
             );
         }
@@ -561,7 +612,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(NestedRunner.run, (shouldRevert)),
                 reverted: shouldRevert,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: startingIndex
+                depth: startingIndex,
+                oldNonce: 4,
+                newNonce: 4
             }),
             false
         );
@@ -594,7 +647,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(Reverter.run, ()),
                 reverted: true,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: startingIndex + 1
+                depth: startingIndex + 1,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -627,7 +682,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(Doer.run, ()),
                 reverted: true,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: startingIndex + 2
+                depth: startingIndex + 2,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -660,7 +717,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(Doer.doStuff, ()),
                 reverted: true,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: startingIndex + 3
+                depth: startingIndex + 3,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -693,7 +752,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(Succeeder.run, ()),
                 reverted: shouldRevert,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: startingIndex + 4
+                depth: startingIndex + 4,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -726,7 +787,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(Doer.run, ()),
                 reverted: shouldRevert,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: startingIndex + 5
+                depth: startingIndex + 5,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -759,7 +822,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(Doer.doStuff, ()),
                 reverted: shouldRevert,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: startingIndex + 6
+                depth: startingIndex + 6,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -799,7 +864,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(NestedStorer.run, ()),
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 0
+                depth: 0,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -844,7 +911,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodeCall(NestedStorer.run2, ()),
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 1
+                depth: 1,
+                oldNonce: 1,
+                newNonce: 1
             }),
             false
         );
@@ -877,7 +946,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 2
+                depth: 2,
+                oldNonce: 0,
+                newNonce: 0
             }),
             false
         );
@@ -923,7 +994,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodePacked(type(ConstructorStorer).creationCode, abi.encode(false)),
                 reverted: false,
                 storageAccesses: storageAccesses,
-                depth: 0
+                depth: 0,
+                oldNonce: 0,
+                newNonce: 1
             })
         );
 
@@ -946,7 +1019,9 @@ contract RecordAccountAccessesTest is DSTest {
                 ),
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 1
+                depth: 1,
+                oldNonce: 1,
+                newNonce: 2
             })
         );
 
@@ -975,7 +1050,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: creationCode,
                 reverted: true,
                 storageAccesses: storageAccesses,
-                depth: 2
+                depth: 2,
+                oldNonce: 0,
+                newNonce: 0
             })
         );
     }
@@ -1021,7 +1098,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: creationCode,
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 1
+                depth: 1,
+                oldNonce: 0,
+                newNonce: 1
             })
         );
         assertEq(
@@ -1039,7 +1118,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 2
+                depth: 2,
+                oldNonce: 1,
+                newNonce: 1
             })
         );
     }
@@ -1069,7 +1150,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodePacked(type(SelfDestructor).creationCode, abi.encode(address(this))),
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 1
+                depth: 1,
+                oldNonce: 0,
+                newNonce: 1
             })
         );
         assertEq(
@@ -1087,7 +1170,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 2
+                depth: 2,
+                oldNonce: cheats.getNonce(address(this)) - 1,
+                newNonce: cheats.getNonce(address(this)) - 1
             })
         );
         assertEq(
@@ -1105,7 +1190,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: abi.encodePacked(type(SelfDestructor).creationCode, abi.encode(address(bytes20("doesn't exist yet")))),
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 3
+                depth: 3,
+                oldNonce: 0,
+                newNonce: 1
             })
         );
         assertEq(
@@ -1123,7 +1210,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: false,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 4
+                depth: 4,
+                oldNonce: 0,
+                newNonce: 0
             })
         );
     }
@@ -1205,7 +1294,9 @@ contract RecordAccountAccessesTest is DSTest {
                 data: "",
                 reverted: expected.reverted,
                 storageAccesses: new Vm.StorageAccess[](0),
-                depth: 0
+                depth: 0,
+                oldNonce: 0,
+                newNonce: 0
             }),
             false
         );
@@ -1253,6 +1344,8 @@ contract RecordAccountAccessesTest is DSTest {
         assertEq(toUint(actualAccess.initialized), toUint(expectedAccess.initialized), "incorrect initialized");
         assertEq(actualAccess.oldBalance, expectedAccess.oldBalance, "incorrect oldBalance");
         assertEq(actualAccess.newBalance, expectedAccess.newBalance, "incorrect newBalance");
+        assertEq(actualAccess.oldNonce, expectedAccess.oldNonce, "incorrect oldNonce");
+        assertEq(actualAccess.newNonce, expectedAccess.newNonce, "incorrect newNonce");
         assertEq(actualAccess.deployedCode, expectedAccess.deployedCode, "incorrect deployedCode");
         assertEq(actualAccess.value, expectedAccess.value, "incorrect value");
         assertEq(actualAccess.data, expectedAccess.data, "incorrect data");

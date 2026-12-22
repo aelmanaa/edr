@@ -456,6 +456,16 @@
           "name": "depth",
           "ty": "uint64",
           "description": "Call depth traversed during the recording of state differences"
+        },
+        {
+          "name": "oldNonce",
+          "ty": "uint64",
+          "description": "Nonce of the account before the access."
+        },
+        {
+          "name": "newNonce",
+          "ty": "uint64",
+          "description": "Nonce of the account after the access."
         }
       ]
     },
